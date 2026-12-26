@@ -1,10 +1,10 @@
-name: Build iOS WebShell
-run-name: WebShell · ${{ inputs.mode }}
+name: Build iOS ACE
+run-name: ACE · ${{ inputs.mode }}
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "fast: unsigned offline app; full: include simulator checks"
+        description: "fast: unsigned device IPA; full: include simulator checks"
         type: choice
         required: true
         default: fast
@@ -15,7 +15,7 @@ permissions:
   contents: read
 jobs:
   ios:
-    if: github.ref == 'refs/heads/main'
+    if: github.repository == 'agelessdream/ios-web-shell' && github.ref == 'refs/heads/main'
     runs-on: ${{ inputs.mode == 'fast' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 30
     steps:
@@ -34,9 +34,9 @@ jobs:
           tail -n 8 build/bridge-tests.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: WebShell-offline
+          name: ACE-unsigned
           path: |
-            build/WebShell-unsigned.ipa
+            build/ACE-unsigned.ipa
             build/SHA256.txt
           retention-days: 1
           if-no-files-found: error

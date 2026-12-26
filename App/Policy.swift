@@ -2,10 +2,10 @@ import Foundation
 
 /// 仅允许已登记的 HTTPS 页面；付款入口永远不能成为可恢复的页面。
 enum Site {
-    static let home = URL(string:"https://portal.example.invalid/desk/")!
-    static let family = URL(string:"https://portal.example.invalid/web/")!
-    static let mail = URL(string:"https://mail.example.invalid/")!
-    static let hosts: Set<String> = ["portal.example.invalid","mail.example.invalid","inbox.example.invalid"]
+    static let home = URL(string:"https://tfamily.sdfj.org/sjz/")!
+    static let family = URL(string:"https://tfamily.sdfj.org/web/")!
+    static let mail = URL(string:"https://mail.sdfj.org/")!
+    static let hosts: Set<String> = ["tfamily.sdfj.org","mail.sdfj.org","mail.t-family.win"]
 
     /// 禁止把带用户名、密码或非标准端口的地址视为站内页面。
     static func https(_ url: URL) -> Bool {
@@ -21,13 +21,13 @@ enum Site {
     static func mailBodyFrame(_ target: URL, page: URL?, mainFrame: Bool?) -> Bool {
         guard mainFrame == false, target.absoluteString == "about:srcdoc",
               let page, allowed(page), page.path == "/inbox" else { return false }
-        return page.host == mail.host || page.host == "inbox.example.invalid"
+        return page.host == mail.host || page.host == "mail.t-family.win"
     }
 
     /// 邮箱子站只有页面浏览能力，没有原生业务桥权限。
     static func bridge(_ url: URL?) -> Bool {
         guard let url else { return false }
-        return allowed(url) && url.host == home.host && (url.path.hasPrefix("/web/") || url.path.hasPrefix("/desk/") || ["/web","/desk","/"].contains(url.path))
+        return allowed(url) && url.host == home.host && (url.path.hasPrefix("/web/") || url.path.hasPrefix("/sjz/") || ["/web","/sjz","/"].contains(url.path))
     }
 
     /// URL.path 可能去除目录末尾斜杠；仅接受模块根和它的子路由。
@@ -36,33 +36,33 @@ enum Site {
         return url.path == "/web" || url.path.hasPrefix("/web/")
     }
 
-    /// 保留与网页一致的边界，不把 /desk-api 识别为可导出的页面。
+    /// 保留与网页一致的边界，不把 /sjz-api 识别为可导出的页面。
     static func groupPage(_ url: URL?) -> Bool {
         guard let url, bridge(url) else { return false }
-        return url.path == "/desk" || url.path.hasPrefix("/desk/")
+        return url.path == "/sjz" || url.path.hasPrefix("/sjz/")
     }
 
     /// 冷恢复仅保留只读路由，只保留白名单定位值，丢弃登录票据、订单详情或付款入口。
     static func bookmark(_ url: URL?, fixed: Bool) -> URL {
         let fallback = fixed ? home : family
         guard let url, allowed(url) else { return fallback }
-        if fixed && (url.host != home.host || !url.path.hasPrefix("/desk/")) { return home }
+        if fixed && (url.host != home.host || !url.path.hasPrefix("/sjz/")) { return home }
         if url.host != home.host { return URL(string:"https://" + url.host! + "/")! }
-        let safe = ["/web/home","/web/family","/web/mine","/web/mine/orders","/desk/accounts","/desk/directory","/desk/tasks","/desk/work-list","/desk/mail/mailboxes","/desk/mail/messages","/desk/orders","/desk/metrics","/desk/mailboxes"]
-        let detail = url.path.range(of:"^/desk/metrics/(projects|entries)/[1-9][0-9]{0,18}$",options:.regularExpression) != nil
+        let safe = ["/web/home","/web/family","/web/mine","/web/mine/orders","/sjz/accounts","/sjz/accounts-a2","/sjz/tasks","/sjz/batch-orders","/sjz/mail/mailboxes","/sjz/mail/messages","/sjz/orders","/sjz/high-member-data","/sjz/mailboxes"]
+        let detail = url.path.range(of:"^/sjz/high-member-data/(artists|dynamics)/[1-9][0-9]{0,18}$",options:.regularExpression) != nil
         guard safe.contains(url.path) || detail else { return fallback }
         // 工作台只保留唯一、有效的正整数编号，重新进入时网页仍执行权限检查。
-        let base = "https://portal.example.invalid" + url.path
-        // 仅恢复已知来源、指标和快照日期，不能把外部的项目编号当作自研数据读取。
-        if url.path == "/desk/metrics" || url.path.hasPrefix("/desk/metrics/projects/") {
+        let base = "https://tfamily.sdfj.org" + url.path
+        // 仅恢复已知来源、指标和快照日期，不能把千岛的艺人编号当作自研数据读取。
+        if url.path == "/sjz/high-member-data" || url.path.hasPrefix("/sjz/high-member-data/artists/") {
             let query = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems ?? []
-            let artist = url.path.contains("/projects/")
+            let artist = url.path.contains("/artists/")
             var result = URLComponents(string:base)
             var kept = [URLQueryItem]()
             for key in ["source","metric","at"] {
                 let fields = query.filter { $0.name == key }
                 guard fields.count == 1, let value = fields[0].value else { continue }
-                if (key == "source" && ["PRIMARY","SECONDARY"].contains(value)) ||
+                if (key == "source" && ["TFAMILY","QIANDAO"].contains(value)) ||
                     (artist && key == "metric" && ["INTERACTION","COLLECT","LIKE","COMMENT","VIEW"].contains(value)) ||
                     (artist && key == "at" && value.range(of:"^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:[0-9]{2})?$",options:.regularExpression) != nil) {
                     kept.append(URLQueryItem(name:key,value:value))
@@ -71,7 +71,7 @@ enum Site {
             if !kept.isEmpty { result?.queryItems = kept }
             return result?.url ?? fallback
         }
-        if url.path == "/desk/work-list",
+        if url.path == "/sjz/batch-orders",
            let ids = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.filter({ $0.name == "taskId" }),
            ids.count == 1, let value = ids[0].value,
            let id = UInt64(value), id > 0, id <= 9007199254740991, String(id) == value {
@@ -80,7 +80,7 @@ enum Site {
         return URL(string:base) ?? fallback
     }
 
-    static let alipayCallback = "tabbedwebshellsamplepay"
+    static let alipayCallback = "acehighmemberiospay"
 
     /// 兼容现有网页的外层编码，只解开一次，不拆解重组商户原始签名。
     static func alipayOrder(_ url: URL) -> String? {
@@ -128,9 +128,9 @@ enum Site {
     static func exportPath(_ type: String, _ id: String) -> String? {
         guard id.range(of:"^[1-9][0-9]{0,18}$",options:.regularExpression) != nil else { return nil }
         switch type {
-        case "order": return "/desk-api/records/exports/\(id)/download"
-        case "vip": return "/desk-api/tasks/member-records/\(id)/export"
-        case "artist": return "/desk-api/project-tasks/\(id)/export"
+        case "order": return "/sjz-api/managed-orders/exports/\(id)/download"
+        case "vip": return "/sjz-api/tasks/vip-redeem/\(id)/export"
+        case "artist": return "/sjz-api/artist-tasks/\(id)/export"
         default: return nil
         }
     }
@@ -236,17 +236,17 @@ struct BubbleDrafts {
 
     /// 缓存允许系统回收，不参与 iCloud 备份。
     init(directory: URL = FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0]) {
-        self.directory = directory.appendingPathComponent("WebShell-Bubble-v1",isDirectory:true)
+        self.directory = directory.appendingPathComponent("ACE-Bubble-v1",isDirectory:true)
     }
 
-    /// 逐一核对路由和会话，禁止同名参数、跨项目或其他表单访问。
+    /// 逐一核对路由和会话，禁止同名参数、跨艺人或其他表单访问。
     static func valid(_ scope: String, _ url: URL?) -> Bool {
         guard let url, Site.familyPage(url), scope.utf8.count <= 108,
               scope.range(of:"^[1-9][0-9]{0,18}:[1-9][0-9]{0,18}:[A-Za-z0-9_-]{1,64}$",options:.regularExpression) != nil,
               let query = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems else { return false }
         let parts = scope.split(separator:":").map(String.init)
         let owner = query.filter { $0.name == "meUserId" }
-        return url.path == "/web/rooms/chat/" + parts[1] &&
+        return url.path == "/web/bubble/chat/" + parts[1] &&
             query.filter { $0.name == "chatId" }.map(\.value) == [parts[2]] &&
             (owner.isEmpty || owner.map(\.value) == [parts[0]])
     }
@@ -292,7 +292,7 @@ struct ReleaseInfo: Decodable {
     let sha256: String
     let url: URL
     var valid: Bool {
-        Site.https(url) && url.host == "updates.example.invalid" && url.query == nil && url.fragment == nil
+        Site.https(url) && url.host == "static.sdfj.org" && url.query == nil && url.fragment == nil
             && url.path.range(of:"^/ios/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*[.]ipa$",options:.regularExpression) != nil
             && version.range(of:"^[0-9]{1,5}[.][0-9]{1,5}[.][0-9]{1,5}$",options:.regularExpression) != nil
             && sha256.count == 64 && sha256.allSatisfy { $0.isHexDigit }

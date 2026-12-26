@@ -50,7 +50,7 @@ final class PublicRequest: NSObject, URLSessionTaskDelegate {
     }
 
     /// 临时目录专用，不使用业务文件名拼接目录。
-    static var folder: URL { FileManager.default.temporaryDirectory.appendingPathComponent("shell-transfer",isDirectory:true) }
+    static var folder: URL { FileManager.default.temporaryDirectory.appendingPathComponent("ace-transfer",isDirectory:true) }
 
     /// 清理因系统回收中断的临时导出，不触及业务缓存。
     static func clean() {
@@ -69,7 +69,7 @@ final class PublicRequest: NSObject, URLSessionTaskDelegate {
     /// 显式接收回调：部分 SDK 会把不带处理器的调用解析为 Void 重载。
     static func readChunk(_ web: WKWebView, _ args: [String:Any]) async throws -> [String:Any] {
         try await withCheckedThrowingContinuation { continuation in
-            web.callAsyncJavaScript("return await window.shellChunk(key,id,path,mime,offset)",
+            web.callAsyncJavaScript("return await window.aceChunk(key,id,path,mime,offset)",
                 arguments:args,in:nil,in:.page,completionHandler:{ result in
                     switch result {
                     case .failure(let error): continuation.resume(throwing:error)
@@ -99,7 +99,7 @@ final class PublicRequest: NSObject, URLSessionTaskDelegate {
                 // 业务编号已经过纯数字白名单校验；私有目录区分同名导出。
                 let directory = Self.folder.appendingPathComponent(UUID().uuidString,isDirectory:true)
                 try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
-                let title = kind == "order" ? "订单" : (kind == "artist" ? "项目任务" : "会员记录")
+                let title = kind == "order" ? "订单" : (kind == "artist" ? "艺人任务" : "高会兑换")
                 let dest = directory.appendingPathComponent(title + "-" + number).appendingPathExtension(kind == "order" ? "xlsx" : "csv")
                 file = dest
                 try Data().write(to:dest,options:.completeFileProtection)
@@ -153,7 +153,7 @@ final class PublicRequest: NSObject, URLSessionTaskDelegate {
     func save(_ owner: Shell, _ origin: Origin, _ value: String, video: Bool) {
         let event = "native-bubble-image-result"
         guard !saving, valid(owner,origin), value.utf8.count < 8192, let url = URL(string:value),
-              Site.https(url), url.host == "media.example.invalid", url.fragment == nil else {
+              Site.https(url), url.host == "cos.tfent.cn", url.fragment == nil else {
             owner.emit(origin.tab,origin.doc,event,["requestId":origin.id,"ok":false,"message":"地址无效或正在保存"]); return
         }
         if video && ["webm","3gp","3gpp"].contains(url.pathExtension.lowercased()) {
@@ -201,7 +201,7 @@ final class PublicRequest: NSObject, URLSessionTaskDelegate {
 
     /// 仅统计本站 WebKit 资源缓存；不删除登录、历史、网页存储或离线业务数据。
     func cache(_ owner: Shell, _ origin: Origin, _ clear: Bool) {
-        let event = "portal:media-cache"
+        let event = "tfamily:media-cache"
         if clearing || saving || job != nil || (clear && owner.handoff.origin != nil) {
             owner.emit(origin.tab,origin.doc,event,["requestId":origin.id,"status":clearing ? "BUSY":"PROTECTED"]); return
         }
@@ -229,8 +229,7 @@ extension Shell {
         Task {
             var result = "未获取到 iOS 更新信息，请稍后重试或向分发者获取 IPA 重新签名安装"
             do {
-                let url = URL(string:"https://updates.example.invalid/ios/version.json")!
-                guard url.host?.hasSuffix(".invalid") == false else { throw URLError(.unsupportedURL) }
+                let url = URL(string:"https://static.sdfj.org/ios/ace-app-version.json")!
                 let data = try await PublicRequest.read(url,limit:16384,types:["application/json"])
                 let entry = try JSONDecoder().decode(ReleaseInfo.self,from:data)
                 guard entry.valid else { throw URLError(.badServerResponse) }

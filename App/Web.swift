@@ -16,13 +16,13 @@ extension Shell: WKNavigationDelegate, WKUIDelegate {
     func makePage(_ supplied: WKWebViewConfiguration?) -> WKWebView {
         let config = supplied ?? WKWebViewConfiguration()
         if supplied == nil {
-            config.applicationNameForUserAgent = "WebShelliOS/" + version
+            config.applicationNameForUserAgent = "ACEiOS/" + version
             config.allowsInlineMediaPlayback = true
             config.preferences.javaScriptCanOpenWindowsAutomatically = true
             let handler = Receiver()
             handler.owner = self
             let bridge = Bundle.main.url(forResource:"Bridge",withExtension:"js")!
-            config.userContentController.add(handler,name:"shell")
+            config.userContentController.add(handler,name:"ace")
             config.userContentController.addUserScript(WKUserScript(source:try! String(contentsOf:bridge,encoding:.utf8),injectionTime:.atDocumentStart,forMainFrameOnly:true))
         }
         let web = WKWebView(frame:.zero,configuration:config)
@@ -41,7 +41,7 @@ extension Shell: WKNavigationDelegate, WKUIDelegate {
     /// 原生回调与发起文档绑定，参数经 WebKit 结构化传递。
     func emit(_ key: UUID, _ doc: String, _ event: String, _ value: [String:Any]) {
         guard let page = pages[key], docs[key] == doc, Site.bridge(page.url) else { return }
-        page.callAsyncJavaScript("window.shellReceive?.(key,event,value)",arguments:["key":doc,"event":event,"value":value],in:nil,in:.page,completionHandler:nil)
+        page.callAsyncJavaScript("window.aceReceive?.(key,event,value)",arguments:["key":doc,"event":event,"value":value],in:nil,in:.page,completionHandler:nil)
     }
 
     /// 导航切换时撤销旧文档权限，文档加载后重新发起握手。
@@ -50,7 +50,7 @@ extension Shell: WKNavigationDelegate, WKUIDelegate {
         docs[id] = nil
         names[id] = nil
         failures.remove(id)
-        if Site.bridge(webView.url) { webView.evaluateJavaScript("window.shellReady?.()",completionHandler:nil) }
+        if Site.bridge(webView.url) { webView.evaluateJavaScript("window.aceReady?.()",completionHandler:nil) }
         paint()
     }
 
@@ -94,7 +94,7 @@ extension Shell: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard let key = tab(webView), navigationByTab[key] === navigation else { return }
         navigationByTab[key] = nil
-        if Site.bridge(webView.url) { webView.evaluateJavaScript("window.shellReady?.()",completionHandler:nil) }
+        if Site.bridge(webView.url) { webView.evaluateJavaScript("window.aceReady?.()",completionHandler:nil) }
         if !Site.bridge(webView.url) {
             finishPaint(key)
             failures.remove(key)
@@ -179,7 +179,7 @@ extension Shell: WKNavigationDelegate, WKUIDelegate {
         }
         #endif
         if action.targetFrame == nil && (url.absoluteString == "about:blank" || Site.allowed(url)) &&
-            !(webView.url?.path.hasPrefix("/desk") == true || url.path == "/web/handoff") {
+            !(webView.url?.path.hasPrefix("/sjz") == true || url.path == "/web/session-launch") {
             decisionHandler(.cancel)
             if webView === current && action.sourceFrame.isMainFrame && Site.allowed(url) && tabs.append(url) {
                 select(tabs.selected,entry:url)
@@ -213,7 +213,7 @@ extension Shell: WKNavigationDelegate, WKUIDelegate {
         rejected(source)
         #else
         prefs.set(true,forKey:"unverified")
-        let accepted = WebShellPayOrder(order,Site.alipayCallback,window) { [weak self] in
+        let accepted = ACEPayOrder(order,Site.alipayCallback,window) { [weak self] in
             DispatchQueue.main.async {
                 guard let self, self.active, self.handoff.origin == source else { return }
                 self.handoff.cancel(source)
@@ -303,7 +303,7 @@ extension Shell: WKNavigationDelegate, WKUIDelegate {
                 guard body["value"] is String, (active && key == focused) || value.isEmpty else { return }
                 drafts.save(key,scope,value)
             } else if active && key == focused {
-                emit(key,doc,"portal:bubble-draft-result",["id":id,"text":drafts.read(key,scope)])
+                emit(key,doc,"tfamily:bubble-draft-result",["id":id,"text":drafts.read(key,scope)])
             }
             return
         }
@@ -316,7 +316,7 @@ extension Shell: WKNavigationDelegate, WKUIDelegate {
                 #else
                 let debug = false
                 #endif
-                emit(key,doc,"portal:app-settings",["requestId":id,"version":version,"debug":debug,"notificationsEnabled":status == .authorized || status == .provisional])
+                emit(key,doc,"tfamily:app-settings",["requestId":id,"version":version,"debug":debug,"notificationsEnabled":status == .authorized || status == .provisional])
             }
             return
         }

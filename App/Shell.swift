@@ -28,7 +28,7 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
     private func handle(_ contexts: Set<UIOpenURLContext>) {
         #if !targetEnvironment(simulator)
         if root.handoff.origin != nil || root.prefs.bool(forKey:"unverified"),
-           let url = contexts.map({$0.url}).first(where:Site.isCallback) { WebShellPayReturn(url) }
+           let url = contexts.map({$0.url}).first(where:Site.isCallback) { ACEPayReturn(url) }
         #endif
     }
 
@@ -127,11 +127,11 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
         retry.bounds.size = CGSize(width:288,height:56)
         retry.addTarget(self,action:#selector(reopen),for:.touchUpInside)
         launch.backgroundColor = .white
-        launch.text = "Portal"
+        launch.text = "T-FAMILY"
         launch.font = .systemFont(ofSize:35,weight:.black)
         launch.textAlignment = .center
         launch.textColor = .black
-        launch.accessibilityLabel = "门户 正在加载"
+        launch.accessibilityLabel = "t-family 正在加载"
         launch.isHidden = true
         launch.isUserInteractionEnabled = true
         edge.delegate = self
@@ -192,26 +192,11 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
     func openEntry(_ web: WKWebView) {
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("--fixture") {
-            web.loadHTMLString("<meta name='viewport' content='width=device-width'><style>:root{color-scheme:light dark}body{font:18px system-ui;padding:24px}input{width:90%;padding:12px}</style><h2>WebShell</h2><p>离线验收 · 标签 \(tabs.selected+1)</p><input placeholder='切换后保留输入'><div style='height:140vh'></div>末尾",baseURL:Site.home)
+            web.loadHTMLString("<meta name='viewport' content='width=device-width'><style>:root{color-scheme:light dark}body{font:18px system-ui;padding:24px}input{width:90%;padding:12px}</style><h2>ACE 高会助手</h2><p>离线验收 · 标签 \(tabs.selected+1)</p><input placeholder='切换后保留输入'><div style='height:140vh'></div>末尾",baseURL:Site.home)
             return
         }
         #endif
-        let url = tabs.items[tabs.selected].url
-        if url.host?.hasSuffix(".invalid") == true {
-            let title = url.host != Site.home.host ? "邮箱" : (Site.familyPage(url) ? "门户" : "工作台")
-            web.loadHTMLString("""
-            <!doctype html><html lang="zh-CN"><meta name="viewport" content="width=device-width, initial-scale=1">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
-            <style>:root{color-scheme:light dark;font:17px system-ui}body{margin:12vh 8vw;line-height:1.6}
-            small{color:#6888e0;font-weight:bold}h1{line-height:1.2}textarea{box-sizing:border-box;
-            font:inherit;color:inherit;background:transparent;width:100%;padding:12px;border:1px solid #8893a8;border-radius:12px}</style>
-            <body><small>WEB SHELL · OFFLINE</small><h1>\(title)</h1>
-            <p>点悬浮按钮新建或切换标签。此示例不连接业务服务。</p>
-            <textarea aria-label="示例输入" placeholder="试试切换标签再返回" autocomplete="off" rows="4"></textarea></body></html>
-            """,baseURL:url)
-            return
-        }
-        web.load(URLRequest(url:url,timeoutInterval:30))
+        web.load(URLRequest(url:tabs.items[tabs.selected].url,timeoutInterval:30))
     }
 
     #if DEBUG && targetEnvironment(simulator)
@@ -229,7 +214,7 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
     private func measureReturn() {
         guard measuring, let web = current else { return }
         let started = ProcessInfo.processInfo.systemUptime
-        web.evaluateJavaScript("window.__portalPageActive && document.querySelector('input').value === 'WebShell-17'") { [weak self] raw,_ in
+        web.evaluateJavaScript("window.__tfamilyPageActive && document.querySelector('input').value === 'ACE-17'") { [weak self] raw,_ in
             guard let self, raw as? Bool == true else { return }
             self.fixtureResumes += 1
             self.mark("warm-\(self.fixtureResumes)",String((ProcessInfo.processInfo.systemUptime-started)*1000))
@@ -243,8 +228,8 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
         Task {
             let result = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("ok.txt")
             mark("stage","input")
-            let input = try await web.evaluateJavaScript("document.querySelector('input').value = 'WebShell-17'")
-            guard input as? String == "WebShell-17" else { return }
+            let input = try await web.evaluateJavaScript("document.querySelector('input').value = 'ACE-17'")
+            guard input as? String == "ACE-17" else { return }
             // 用 WebKit 同源模拟响应验证分片、类型桥接及错误传播，不发网络请求。
             mark("stage","bridge")
             for _ in 0..<60 {
@@ -252,7 +237,7 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
                 try await Task.sleep(nanoseconds:50_000_000)
             }
             mark("stage","active=\(active), doc=\(docs[focused] != nil)")
-            let ready = try await web.evaluateJavaScript("typeof window.shellChunk === 'function' && window.__portalPageActive === true")
+            let ready = try await web.evaluateJavaScript("typeof window.aceChunk === 'function' && window.__tfamilyPageActive === true")
             guard ready as? Bool == true else { return }
             if ProcessInfo.processInfo.arguments.contains("--bench") {
                 measuring = true
@@ -265,9 +250,9 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
             failed(web, URLError(.cancelled))
             guard !failures.contains(focused), docs[focused] == originalDoc else { return }
             _ = try await web.evaluateJavaScript("""
-              window.shellOfflineReturns = 0;
-              document.addEventListener('portal:page-activity', () => {
-                if (window.__portalPageActive) window.shellOfflineReturns++
+              window.aceOfflineReturns = 0;
+              document.addEventListener('tfamily:page-activity', () => {
+                if (window.__tfamilyPageActive) window.aceOfflineReturns++
               }); true
               """)
             let offlineOrigin = Origin(tab:focused,doc:originalDoc,id:"offline-payment")
@@ -275,7 +260,7 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
             precondition(!handoff.begin(offlineOrigin))
             foreground(false); foreground(false)
             foreground(true); foreground(true)
-            let returnCount = try await web.evaluateJavaScript("window.shellOfflineReturns")
+            let returnCount = try await web.evaluateJavaScript("window.aceOfflineReturns")
             guard (returnCount as? Int) == 1, handoff.origin == nil else { return }
             mark("stage","retry-hint")
             _ = try await web.evaluateJavaScript("""
@@ -295,8 +280,8 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
               document.body.append(mask);
               mask.addEventListener('keydown', e=>{ if(e.key==='Escape') mask.remove() });
               await paint();
-              const tip = mask.querySelectorAll('[data-shell-ios-note]').length===1;
-              const stopped = !document.dispatchEvent(new Event('portal:back',{cancelable:true}));
+              const tip = mask.querySelectorAll('[data-ace-ios-note]').length===1;
+              const stopped = !document.dispatchEvent(new Event('tfamily:back',{cancelable:true}));
               return hidden && restored && stopped && !mask.isConnected && tip;
               """,arguments:[:],in:nil,in:.page,completionHandler:{ value in
                     done.resume(returning:(try? value.get() as? Bool) == true)
@@ -313,7 +298,7 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
                 }; true
                 """)
             guard let doc = docs[focused] else { return }
-            var args: [String:Any] = ["key":doc,"id":"fixture","path":"/desk-api/project-tasks/12/export","mime":"text/csv","offset":0]
+            var args: [String:Any] = ["key":doc,"id":"fixture","path":"/sjz-api/artist-tasks/12/export","mime":"text/csv","offset":0]
             mark("stage","chunk")
             let chunk = try await Transfer.readChunk(web,args)
             guard chunk["size"] as? Int == 3, chunk["chunk"] as? String == "YWJj" else { return }
@@ -331,7 +316,7 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
             for _ in 1...10 { select(7); select(0) }
             precondition(current === web)
             let value = try await web.evaluateJavaScript("document.querySelector('input').value")
-            guard value as? String == "WebShell-17" else { return }
+            guard value as? String == "ACE-17" else { return }
             close(7)
             precondition(tabs.items.count == 7)
             try "fixture: async CSV + stale callback guard OK, input preserved, fixed tab retained, ninth denied, 10 tab switches, close OK, stale retry hidden and review restored, help back OK, payment resume once OK, live document retained OK".write(to:result,atomically:true,encoding:.utf8)
@@ -544,7 +529,7 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
         let actions = UIStackView()
         actions.spacing = 6
         actions.distribution = .fillEqually
-        for (name,url) in [("新建 门户",Site.family),("新建邮箱",Site.mail)] {
+        for (name,url) in [("新建 t-family",Site.family),("新建邮箱",Site.mail)] {
             let create = button(name) { [weak self] in
                 guard let self, self.tabs.append(url) else { return }
                 self.select(self.tabs.selected)
@@ -562,7 +547,7 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
     /// 低频操作保留原确认逻辑。
     private func moreActions() {
         guard presentedViewController == nil else { return }
-        let sheet = UIAlertController(title:"WebShell " + version,message:nil,preferredStyle:.actionSheet)
+        let sheet = UIAlertController(title:"ACE " + version,message:nil,preferredStyle:.actionSheet)
         sheet.addAction(UIAlertAction(title:"返回上一页",style:.default){ _ in self.back() })
         sheet.addAction(UIAlertAction(title:"回到当前标签入口",style:.default){ _ in self.reopen() })
         sheet.addAction(UIAlertAction(title:"检查 iOS 更新",style:.default){ _ in self.checkUpdate(nil) })
@@ -583,9 +568,9 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
 
     /// 固定入口不随当前账号改名；序号区分同名账号。
     private func tabName(_ index: Int) -> String {
-        if index == 0 { return "工作台" }
+        if index == 0 { return "数据组" }
         let item = tabs.items[index]
-        return names[item.id] ?? (item.url.host == Site.home.host ? "门户" : "邮箱")
+        return names[item.id] ?? (item.url.host == Site.home.host ? "t-family" : "邮箱")
     }
 
     /// 仅接管网页左缘单指右滑；系统手势和纵向列表保持原样。
@@ -635,7 +620,7 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
     private func back() {
         guard let page = current else { return }
         let doc = docs[focused]
-        page.evaluateJavaScript("document.dispatchEvent(new Event('portal:back',{cancelable:true}))"){ [weak self, weak page] result,_ in
+        page.evaluateJavaScript("document.dispatchEvent(new Event('tfamily:back',{cancelable:true}))"){ [weak self, weak page] result,_ in
             guard let self, let page, page === self.current, self.docs[self.focused] == doc,
                   self.active, result as? Bool == true else { return }
             if page.canGoBack { page.goBack() }
@@ -646,7 +631,7 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
     /// 只显示固定业务文案，不显示异常对象和原始链接。
     func note(_ text: String) {
         guard presentedViewController == nil else { return }
-        let alert = UIAlertController(title:"WebShell",message:text,preferredStyle:.alert)
+        let alert = UIAlertController(title:"ACE 高会助手",message:text,preferredStyle:.alert)
         alert.addAction(UIAlertAction(title:"知道了",style:.default))
         present(alert,animated:true)
     }

@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-xcodebuild -project WebShell.xcodeproj -scheme WebShell -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/Sim CODE_SIGNING_ALLOWED=NO build | tee build/simulator-build.log
+xcodebuild -project ACE.xcodeproj -scheme ACE -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/Sim CODE_SIGNING_ALLOWED=NO build | tee build/simulator-build.log
 xcrun simctl list devices available -j > build/devices.json
 python3 - <<'PY' > build/selected.txt
 import json
@@ -17,7 +17,7 @@ for version in sorted({max(pool),17}&pool.keys()):
     big=next((i for i in devices if 'Max' in i['name']),devices[-1])
     for device in {i['udid'] for i in [small,big]}: print(version,device)
 PY
-bundle=org.example.tabbedwebshell
+bundle=org.sdfj.acehighmember.ios
 # 每轮重新安装，断言结果不复用上一次的文件。
 await_marker() {
   for i in {1..90}; do
@@ -33,7 +33,7 @@ while read -r version device <&3; do
   xcrun simctl bootstatus "$device" -b </dev/null
   for mode in light dark; do
     xcrun simctl uninstall "$device" "$bundle" || true
-    xcrun simctl install "$device" build/Sim/Build/Products/Debug-iphonesimulator/WebShell.app
+    xcrun simctl install "$device" build/Sim/Build/Products/Debug-iphonesimulator/ACE.app
     xcrun simctl ui "$device" appearance "$mode"
     xcrun simctl launch --terminate-running-process "$device" "$bundle" --fixture
     dir=$(xcrun simctl get_app_container "$device" "$bundle" data)
@@ -46,7 +46,7 @@ while read -r version device <&3; do
     bench=1
     for sample in {1..10}; do
       xcrun simctl uninstall "$device" "$bundle"
-      xcrun simctl install "$device" build/Sim/Build/Products/Debug-iphonesimulator/WebShell.app
+      xcrun simctl install "$device" build/Sim/Build/Products/Debug-iphonesimulator/ACE.app
       dir=$(xcrun simctl get_app_container "$device" "$bundle" data)
       xcrun simctl launch "$device" "$bundle" --fixture --bench
       await_marker "$dir/Documents/cold.txt"
