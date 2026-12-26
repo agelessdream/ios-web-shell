@@ -205,7 +205,7 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
             <style>:root{color-scheme:light dark;font:17px system-ui}body{margin:12vh 8vw;line-height:1.6}
             small{color:#6888e0;font-weight:bold}h1{line-height:1.2}textarea{box-sizing:border-box;
             font:inherit;color:inherit;background:transparent;width:100%;padding:12px;border:1px solid #8893a8;border-radius:12px}</style>
-            <body><small>WEB SHELL · OFFLINE</small><h1>\(title) · 标签 \(tabs.selected + 1)</h1>
+            <body><small>WEB SHELL · OFFLINE</small><h1>\(title)</h1>
             <p>点悬浮按钮新建或切换标签。此示例不连接业务服务。</p>
             <textarea aria-label="示例输入" placeholder="试试切换标签再返回" autocomplete="off" rows="4"></textarea></body></html>
             """,baseURL:url)
