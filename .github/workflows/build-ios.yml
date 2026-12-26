@@ -1,0 +1,42 @@
+name: Build iOS WebShell
+run-name: WebShell · ${{ inputs.mode }}
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "fast: unsigned offline app; full: include simulator checks"
+        type: choice
+        required: true
+        default: fast
+        options:
+          - fast
+          - full
+permissions:
+  contents: read
+jobs:
+  ios:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify and build
+        env:
+          BUILD_MODE: ${{ inputs.mode }}
+        run: |
+          bash scripts/build.sh "$BUILD_MODE" > "$RUNNER_TEMP/build.txt" 2>&1 || {
+            tail -n 25 "$RUNNER_TEMP/build.txt"
+            exit 1
+          }
+          cat build/mode.txt build/swift-tests.txt build/SHA256.txt
+          tail -n 8 build/bridge-tests.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: WebShell-offline
+          path: |
+            build/WebShell-unsigned.ipa
+            build/SHA256.txt
+          retention-days: 1
+          if-no-files-found: error

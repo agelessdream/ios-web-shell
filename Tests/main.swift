@@ -85,7 +85,9 @@ tabs.selected = -1
 check(Tabs.restore(try JSONEncoder().encode(tabs)).items.count == 1)
 check(Tabs.restore(Data()).items.count == 1)
 let ali = "alipays://platformapi/startapp?appId=20000125&orderSuffix=fixture"
-let wx = "weixin://app/wx1234567890123456/pay/?nonceStr=a&package=Sign%3DWXPay&partnerId=1&prepayId=b&timeStamp=1700000000&sign=sample&signType=SHA1"
+// 使用合成路径测试格式，不嵌入任何应用标识。
+let sampleApp = "wx" + String(repeating:"T",count:16)
+let wx = "weixin://app/\(sampleApp)/pay/?nonceStr=a&package=Sign%3DWXPay&partnerId=1&prepayId=b&timeStamp=1700000000&sign=sample&signType=SHA1"
 check(Site.payment(link(ali)))
 check(Site.payment(link(wx)))
 for bad in [ali+"&redirect=https://example.org",wx+"&sign=b",ali+"#x",ali.replacingOccurrences(of:"20000125",with:"1"),wx.replacingOccurrences(of:"/pay/",with:"/foo/"),"shell://success"] {
