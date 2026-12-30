@@ -82,6 +82,11 @@
   function send(action, id = '', value = '') {
     handler.postMessage({doc, action, id, value})
   }
+  // 恢复的标签不是脚本创建窗口，WebKit 会忽略原生 window.close。
+  // 只通过已绑定文档通知原生；页签归属、前台和固定页保护由原生再次核验。
+  window.close = () => {
+    if (window.__tfamilyPageActive) send('close')
+  }
   // 只交接会话草稿，不读取任意表单。文档和真实标签身份由原生端绑定。
   window.addEventListener('tfamily:bubble-draft',event => {
     const {action,id,scope,text} = event.detail || {}

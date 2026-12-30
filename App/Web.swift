@@ -323,6 +323,9 @@ extension Shell: WKNavigationDelegate, WKUIDelegate {
         guard key == focused, active else { return }
         let origin = Origin(tab:key,doc:doc,id:id)
         switch action {
+        case "close":
+            guard let index = tabs.items.firstIndex(where: { $0.id == key }) else { return }
+            close(index)
         case "state": sync()
         case "show": reveal()
         case "toggle": toggleBubble()

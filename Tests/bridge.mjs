@@ -274,3 +274,18 @@ test('支付返回和用户再次发起后的返回各激活原文档一次，�
     assert.equal(f.messages.length,initial)
   }
 })
+
+// 冷开后的旧标签没有 opener，不依赖 WebKit 的脚本创建窗口标记。
+test('关闭恢复标签只交给当前活动文档',()=>{
+  const f=fixture('/web/session-launch')
+  f.window.opener=null
+  f.window.close()
+  assert.equal(f.messages.filter(m=>m.action==='close').length,0)
+  f.active(true)
+  f.window.close()
+  assert.equal(f.messages.at(-1).action,'close')
+  assert.equal(f.messages.at(-1).doc,f.doc)
+  f.active(false)
+  f.window.close()
+  assert.equal(f.messages.filter(m=>m.action==='close').length,1)
+})
