@@ -41,9 +41,9 @@ python3 - "$app" <<'PY'
 import sys,plistlib,pathlib
 app=pathlib.Path(sys.argv[1])
 p=plistlib.loads((app/'Info.plist').read_bytes())
-assert p['CFBundleIdentifier']=='org.sdfj.acehighmember.ios' and p['MinimumOSVersion'] in ('17.0','17.0.0')
-assert p['CFBundleDisplayName']=='ACE高会助手' and p['CFBundleExecutable']=='ACE'
-assert p['CFBundleURLTypes'][0]['CFBundleURLSchemes']==['acehighmemberiospay']
+assert p['CFBundleIdentifier']=='org.sdfj.acehighmember.wxdiag' and p['MinimumOSVersion'] in ('17.0','17.0.0')
+assert p['CFBundleDisplayName']=='ACE微信诊断' and p['CFBundleExecutable']=='ACE'
+assert p['CFBundleURLTypes'][0]['CFBundleURLSchemes']==['acewxdiagpay']
 assert (app/'Bridge.js').read_bytes()==pathlib.Path('App/Bridge.js').read_bytes()
 assert (app/'Assets.car').stat().st_size > 0
 print(p['CFBundleShortVersionString'],p['CFBundleVersion'])

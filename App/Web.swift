@@ -236,24 +236,27 @@ extension Shell: WKNavigationDelegate, WKUIDelegate {
     /// 微信维持原有交接，只触发一次；未安装或系统拒绝时回到原页复核。
     func launch(_ url: URL, _ source: Origin) {
         guard url.scheme == "weixin", handoff.begin(source) else { return }
-        guard UIApplication.shared.canOpenURL(url) else { rejected(source); return }
+        // 查询失败不代表系统不能打开已校验的链接，仍只尝试一次。
+        wxStatus = UIApplication.shared.canOpenURL(url) ? "WX00 查询通过" : "WX01 查询失败"
         prefs.set(true,forKey:"unverified")
         UIApplication.shared.open(url,options:[:]) { [weak self] opened in
             guard let self, self.handoff.origin == source else { return }
-            if !opened { self.rejected(source); return }
+            if !opened { self.rejected(source,"WX02 系统拒绝打开"); return }
             // 外部应用未真正带走焦点时清除交接锁，不重新唤起。
             DispatchQueue.main.asyncAfter(deadline:.now()+4) { [weak self] in
                 guard let self, self.active, self.handoff.origin == source else { return }
-                self.rejected(source)
+                self.rejected(source,"WX03 系统接受但未切换")
             }
         }
     }
 
     /// 无法跳转也不能把外部请求视为付款成功或失败。
-    private func rejected(_ origin: Origin) {
+    private func rejected(_ origin: Origin, _ stage: String? = nil) {
+        guard handoff.origin == origin else { return }
+        if let stage { wxStatus += " · " + stage }
         handoff.cancel(origin)
         guard docs[origin.tab] == origin.doc, origin.tab == focused else { return }
-        note("未能确认支付应用已打开。请检查是否安装，并核对原订单状态。")
+        note(stage == nil ? "未能确认支付应用已打开。请检查是否安装，并核对原订单状态。" : wxStatus + "，请核对原订单，勿重复付款。")
         emit(origin.tab,origin.doc,"activity",["active":false,"hidden":bubble.isHidden])
         sync()
     }

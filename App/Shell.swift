@@ -63,6 +63,8 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
     let drafts = BubbleDrafts()
     var active = false
     var handoff = Handoff()
+    /// 仅记录本次跳转阶段，不保存订单信息。
+    var wxStatus = "未测试"
     let transfer = Transfer()
     let bubble = UIButton(type:.custom)
     private let restoreButton = UIButton(type:.system)
@@ -507,6 +509,23 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
             control.heightAnchor.constraint(greaterThanOrEqualToConstant:48).isActive = true
             return control
         }
+        // 独立测试包只验证微信首页，不创建订单。
+        list.addArrangedSubview(button("检测微信并打开首页（无订单）") { [weak self] in
+            guard let self, let url = URL(string:"weixin://"), self.handoff.origin == nil else { return }
+            self.wxStatus = UIApplication.shared.canOpenURL(url) ? "WX00 查询通过" : "WX01 查询失败"
+            let alert = UIAlertController(title:self.wxStatus,message:"只打开微信首页",preferredStyle:.alert)
+            alert.addAction(UIAlertAction(title:"取消",style:.cancel))
+            alert.addAction(UIAlertAction(title:"打开",style:.default) { [weak self] _ in
+                UIApplication.shared.open(url,options:[:]) { [weak self] ok in
+                    self?.wxStatus += ok ? " · 系统接受" : " · WX02 系统拒绝"
+                }
+            })
+            self.present(alert,animated:true)
+        })
+        list.addArrangedSubview(button("查看微信诊断") { [weak self] in
+            guard let self else { return }
+            self.note(self.wxStatus)
+        })
         for (i,item) in tabs.items.enumerated() {
             let row = UIStackView()
             row.spacing = 6

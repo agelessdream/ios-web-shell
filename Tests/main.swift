@@ -141,8 +141,8 @@ check(Site.alipayOrder(link(ali)) == nil && Site.alipayOrder(link(wx)) == nil)
 for bad in ["","sign=bad","method=alipay.trade.app.pay&sign=",rawOrder+"&sign=again",rawOrder+"\n",rawOrder+String(repeating:"a",count:32768),rawOrder.replacingOccurrences(of:".pay",with:".refund")] {
     check(!Site.validOrder(bad))
 }
-check(Site.isCallback(link("acehighmemberiospay://safepay/?example")))
-for bad in ["acehighmemberiospay://safepay.example.org","https://safepay/","acehighmemberiospay://user@safepay/"] {
+check(Site.isCallback(link("acewxdiagpay://safepay/?example")))
+for bad in ["acewxdiagpay://safepay.example.org","https://safepay/","acewxdiagpay://user@safepay/"] {
     check(!Site.isCallback(link(bad)))
 }
 let room = link("https://tfamily.sdfj.org/web/bubble/chat/15?chatId=abc&meUserId=1")

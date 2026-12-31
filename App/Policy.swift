@@ -80,7 +80,7 @@ enum Site {
         return URL(string:base) ?? fallback
     }
 
-    static let alipayCallback = "acehighmemberiospay"
+    static let alipayCallback = "acewxdiagpay"
 
     /// 兼容现有网页的外层编码，只解开一次，不拆解重组商户原始签名。
     static func alipayOrder(_ url: URL) -> String? {
