@@ -41,6 +41,16 @@ final class PublicRequest: NSObject, URLSessionTaskDelegate {
     private weak var host: Shell?
     private var job: Origin?
     private var file: URL?
+    /// 文件选择器、导出和相册写入进行时阻止标签释放。
+    var busy: Bool { saving || clearing || job != nil }
+
+    /// 记录结果，不持久化下载地址、文件名或业务编号。
+    static func log(_ result: String) {
+        let prefs = UserDefaults.standard
+        let rows = prefs.stringArray(forKey:"transferLog") ?? []
+        prefs.set([Date().formatted() + " · " + result] + Array(rows.prefix(9)),forKey:"transferLog")
+    }
+
     private var saving = false
     private var clearing = false
 
@@ -133,6 +143,7 @@ final class PublicRequest: NSObject, URLSessionTaskDelegate {
 
     /// 保存、系统取消、异常均有独立状态，原文档已销毁则丢弃通知。
     private func finish(_ status: String) {
+        Self.log(status == "SAVED" ? "导出成功" : (status == "CANCELLED" ? "取消导出" : "导出失败"))
         UserDefaults.standard.removeObject(forKey:"exportUnfinished")
         if let file { try? FileManager.default.removeItem(at:file.deletingLastPathComponent()) }
         if let job { host?.emit(job.tab,job.doc,"native-order-export-result",["requestId":job.id,"status":status]) }
@@ -165,8 +176,9 @@ final class PublicRequest: NSObject, URLSessionTaskDelegate {
             defer { saving = false }
             do {
                 let bytes = try await PublicRequest.read(url,limit:(video ? 100 : 30)*1048576,
-                    types:video ? ["video/mp4"] : ["image/png","image/jpeg","image/gif","image/webp"])
-                let dest = try temp(video ? "mp4" : "image")
+                    types:video ? ["video/mp4","video/quicktime","video/x-m4v","application/octet-stream"] : ["image/png","image/jpeg","image/gif","image/webp"])
+                let movie = url.pathExtension.lowercased() == "mov" ? "mov" : "mp4"
+                let dest = try temp(video ? movie : "image")
                 defer { try? FileManager.default.removeItem(at:dest) }
                 if video {
                     guard bytes.count > 12, bytes[4..<8] == Data("ftyp".utf8) else { throw URLError(.cannotDecodeContentData) }
@@ -174,7 +186,7 @@ final class PublicRequest: NSObject, URLSessionTaskDelegate {
                     let asset = AVURLAsset(url:dest)
                     let tracks = try await asset.loadTracks(withMediaType:.video)
                     let duration = try await asset.load(.duration)
-                    guard !tracks.isEmpty, duration.seconds.isFinite, duration.seconds > 0 else { throw URLError(.cannotDecodeRawData) }
+                    guard try await asset.load(.isPlayable), !tracks.isEmpty, duration.seconds.isFinite, duration.seconds > 0 else { throw URLError(.cannotDecodeRawData) }
                 } else {
                     guard let src = CGImageSourceCreateWithData(bytes as CFData,nil),
                           CGImageSourceGetStatus(src) == .statusComplete,
@@ -192,8 +204,10 @@ final class PublicRequest: NSObject, URLSessionTaskDelegate {
                     if video { request.addResource(with:.video,fileURL:dest,options:nil) }
                     else { request.addResource(with:.photo,data:bytes,options:nil) }
                 }
+                Self.log("媒体已保存")
                 owner.emit(origin.tab,origin.doc,event,["requestId":origin.id,"ok":true])
             } catch {
+                Self.log("媒体保存失败")
                 owner.emit(origin.tab,origin.doc,event,["requestId":origin.id,"ok":false,"message":"保存失败，请检查媒体和相册权限"])
             }
         }
@@ -218,7 +232,7 @@ final class PublicRequest: NSObject, URLSessionTaskDelegate {
             }
             let size = cache.currentDiskUsage + cache.currentMemoryUsage
             owner.emit(origin.tab,origin.doc,event,["requestId":origin.id,"status":clear ? "CLEARED":"READ",
-                "bytes":size,"releasedBytes":max(0,before-size),"partial":false])
+                "bytes":size,"releasedBytes":max(0,before-size),"partial":true])
         }
     }
 }

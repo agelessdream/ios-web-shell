@@ -13,7 +13,7 @@ import UserNotifications
 
 extension Shell: WKNavigationDelegate, WKUIDelegate {
     /// 子页必须使用 WebKit 提供的配置；共享平台 Cookie，业务身份留在各标签。
-    func makePage(_ supplied: WKWebViewConfiguration?) -> WKWebView {
+    func makePage(_ supplied: WKWebViewConfiguration?, restoring item: Tabs.Item? = nil) -> WKWebView {
         let config = supplied ?? WKWebViewConfiguration()
         if supplied == nil {
             config.applicationNameForUserAgent = "ACEiOS/" + version
@@ -23,6 +23,20 @@ extension Shell: WKNavigationDelegate, WKUIDelegate {
             handler.owner = self
             let bridge = Bundle.main.url(forResource:"Bridge",withExtension:"js")!
             config.userContentController.add(handler,name:"ace")
+            if let item, Site.allowed(item.url), let data = sessions.read(item.id,host:item.url.host),
+               let json = String(data:data,encoding:.utf8),
+               let target = try? JSONEncoder().encode(item.url.absoluteString),
+               let address = String(data:target,encoding:.utf8) {
+                // 只在当前标签首文档的精确脱敏地址恢复；子窗口和重定向均不注入。
+                let source = """
+                (()=>{if(window.opener || location.href !== \(address) || sessionStorage.getItem('aceTab'))return;
+                const values = \(json);
+                for(const key of ['token','userInfo','sjz-mail-tab-session','t-family-mail-tab-session'])
+                  if(values[key])sessionStorage.setItem(key,values[key]);})()
+                """
+                config.userContentController.addUserScript(WKUserScript(source:source,injectionTime:.atDocumentStart,forMainFrameOnly:true))
+                seeded.insert(item.id)
+            }
             config.userContentController.addUserScript(WKUserScript(source:try! String(contentsOf:bridge,encoding:.utf8),injectionTime:.atDocumentStart,forMainFrameOnly:true))
         }
         let web = WKWebView(frame:.zero,configuration:config)
@@ -47,8 +61,15 @@ extension Shell: WKNavigationDelegate, WKUIDelegate {
     /// 导航切换时撤销旧文档权限，文档加载后重新发起握手。
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard let id = tab(webView), navigationByTab[id] === navigation else { return }
+        if seeded.remove(id) != nil {
+            let controller = webView.configuration.userContentController
+            let scripts = Array(controller.userScripts.dropFirst())
+            controller.removeAllUserScripts()
+            for script in scripts { controller.addUserScript(script) }
+        }
         docs[id] = nil
         names[id] = nil
+        portraits[id] = nil
         failures.remove(id)
         if Site.bridge(webView.url) { webView.evaluateJavaScript("window.aceReady?.()",completionHandler:nil) }
         paint()
@@ -96,10 +117,12 @@ extension Shell: WKNavigationDelegate, WKUIDelegate {
         navigationByTab[key] = nil
         if Site.bridge(webView.url) { webView.evaluateJavaScript("window.aceReady?.()",completionHandler:nil) }
         if !Site.bridge(webView.url) {
+            captureMailbox(webView)
             finishPaint(key)
             failures.remove(key)
         }
         persist()
+        scheduleWarm()
         paint()
         #if DEBUG && targetEnvironment(simulator)
         smoke(webView)
@@ -118,8 +141,10 @@ extension Shell: WKNavigationDelegate, WKUIDelegate {
         navigationByTab[id] = nil
         finishPaint(id)
         failures.insert(id)
+        // 提交前失败仍由同一标签使用原恢复脚本；仅在首次提交完成后卸载。
         docs[id] = nil
         names[id] = nil
+        portraits[id] = nil
         paint()
     }
 
@@ -279,15 +304,22 @@ extension Shell: WKNavigationDelegate, WKUIDelegate {
         if action == "ready" {
             guard docs[key] == nil || docs[key] == doc else { return }
             docs[key] = doc
+            emit(key,doc,"snapshot",[:])
             emit(key,doc,"activity",["active":active && key == focused,"hidden":bubble.isHidden])
             return
         }
         guard docs[key] == doc else { return }
         let value = body["value"] as? String ?? ""
+        if action == "session" {
+            guard web.url?.path != "/web/session-launch" else { return }
+            sessions.save(key,value)
+            return
+        }
         if action == "painted" {
             guard navigationByTab[key] == nil || web.url == message.frameInfo.request.url else { return }
             finishPaint(key)
             failures.remove(key)
+            if key == focused { scheduleWarm() }
             if restorePosition.remove(key) != nil, let item = tabs.items.first(where:{$0.id == key}),
                item.url == web.url, let offset = item.offset, Site.bridge(web.url) {
                 emit(key,doc,"position",["y":offset,"path":item.url.path])

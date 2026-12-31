@@ -48,6 +48,22 @@ enum Site {
         guard let url, allowed(url) else { return fallback }
         if fixed && (url.host != home.host || !url.path.hasPrefix("/sjz/")) { return home }
         if url.host != home.host { return URL(string:"https://" + url.host! + "/")! }
+        // 聊天只保留已校验的定位编号；头像、昵称、消息和凭据不进入书签。
+        if !fixed, url.path.range(of:"^/web/bubble/chat/[1-9][0-9]{0,18}$",options:.regularExpression) != nil {
+            let query = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems ?? []
+            var result = URLComponents(string:"https://tfamily.sdfj.org" + url.path)
+            var kept = [URLQueryItem]()
+            for key in ["chatId","subjectId","meUserId"] {
+                let fields = query.filter { $0.name == key }
+                if fields.isEmpty && key != "chatId" { continue }
+                let pattern = key == "chatId" ? "^[A-Za-z0-9_-]{1,64}$" : "^[0-9]{1,19}$"
+                guard fields.count == 1, let value = fields[0].value,
+                      value.range(of:pattern,options:.regularExpression) != nil else { return fallback }
+                kept.append(URLQueryItem(name:key,value:value))
+            }
+            result?.queryItems = kept
+            return result?.url ?? fallback
+        }
         let safe = ["/web/home","/web/family","/web/mine","/web/mine/orders","/sjz/accounts","/sjz/accounts-a2","/sjz/tasks","/sjz/batch-orders","/sjz/mail/mailboxes","/sjz/mail/messages","/sjz/orders","/sjz/high-member-data","/sjz/mailboxes"]
         let detail = url.path.range(of:"^/sjz/high-member-data/(artists|dynamics)/[1-9][0-9]{0,18}$",options:.regularExpression) != nil
         guard safe.contains(url.path) || detail else { return fallback }
@@ -136,17 +152,44 @@ enum Site {
     }
 }
 
-/// 会话数据只留在 WebKit 内存，磁盘记录只包含页签顺序和脱敏入口。
+/// 普通偏好只保存标签元数据；会话另存于受保护且不备份的文件。
 struct Tabs: Codable {
     struct Item: Codable {
         let id: UUID
         var url: URL
         var parent: UUID? = nil
         var offset: Int? = nil
+        var rank: Int?
+        var pinned: Bool?
+        var remark: String?
+        var recent: Date?
+        var expired: Bool?
+        var pageName: String?
     }
     var items = [Item(id:UUID(),url:Site.home)]
     var selected = 0
     static let limit = 8
+
+    /// 保持创建数组不变，父指针在重排、重启后仍指向原标签。
+    var display: [Int] {
+        items.indices.sorted { a,b in
+            if a == 0 || b == 0 { return a < b }
+            let lhs = items[a].pinned == true, rhs = items[b].pinned == true
+            if lhs != rhs { return lhs }
+            let x = items[a].rank ?? a, y = items[b].rank ?? b
+            return x == y ? a < b : x < y
+        }
+    }
+
+    /// 只允许同一置顶组内移动。
+    mutating func move(_ index: Int, by delta: Int) {
+        var order = display
+        guard index > 0, let from = order.firstIndex(of:index),
+              order.indices.contains(from+delta), from+delta > 0,
+              (items[index].pinned == true) == (items[order[from+delta]].pinned == true) else { return }
+        order.swapAt(from,from+delta)
+        for (rank,i) in order.enumerated() { items[i].rank = rank }
+    }
 
     /// 创建后立即选中；达到容量时不牺牲既有标签。
     mutating func append(_ url: URL) -> Bool {
@@ -166,6 +209,7 @@ struct Tabs: Codable {
             items[i].parent = removed.parent
         }
         selected = items.firstIndex(where: { $0.id == target }) ?? 0
+        for (rank,i) in display.enumerated() { items[i].rank = rank }
         return true
     }
 

@@ -61,6 +61,12 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
     var waitingForPaint = Set<UUID>()
     var navigationByTab = [UUID:WKNavigation]()
     let drafts = BubbleDrafts()
+    let sessions = TabSessions()
+    var seeded = Set<UUID>()
+    var portraits = [UUID:UIImage]()
+    private var warming: DispatchWorkItem?
+    private var warmBudget = 2
+    private var checking = false
     var active = false
     var handoff = Handoff()
     let transfer = Transfer()
@@ -89,6 +95,8 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
         super.viewDidLoad()
         Transfer.clean()
         drafts.prune(Set(tabs.items.map(\.id)))
+        sessions.prune(Set(tabs.items.map(\.id)))
+        styleBall()
         view.backgroundColor = .systemBackground
         lowerEdge.isUserInteractionEnabled = false
         view.addSubview(lowerEdge)
@@ -145,6 +153,14 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
         select(tabs.selected)
     }
 
+    /// 内存压力下停止继续预热，按用户偏好释放已确认空闲的只读页。
+    override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        warming?.cancel()
+        warmBudget = 0
+        if !prefs.bool(forKey:"retain") { checkTabs(reclaim:true) }
+    }
+
     /// 应对横竖屏和刘海变化，拖拽坐标始终限制在安全区中。
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
@@ -164,10 +180,12 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
     /// 在原网页容器之间切换，非当前页既不重建也不接收前台事件。
     @discardableResult func select(_ index: Int, popup: WKWebViewConfiguration? = nil, entry: URL? = nil) -> WKWebView? {
         guard tabs.items.indices.contains(index) else { return nil }
+        for (key,web) in pages where !web.isHidden && key != tabs.items[index].id { captureMailbox(web) }
         tabs.selected = index
+        tabs.items[index].recent = Date()
         let id = focused
         let old = pages[id]
-        let web = old ?? makePage(popup)
+        let web = old ?? makePage(popup,restoring:entry == nil ? tabs.items[index] : nil)
         if old == nil {
             pages[id] = web
             if tabs.items[index].offset != nil && entry == nil && popup == nil { restorePosition.insert(id) }
@@ -185,6 +203,7 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
         sync()
         paint()
         persist()
+        scheduleWarm()
         return web
     }
 
@@ -341,6 +360,11 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
     func foreground(_ on: Bool) {
         guard on != active else { return }
         active = on
+        if on { scheduleWarm() }
+        else {
+            if let current { captureMailbox(current) }
+            warming?.cancel()
+        }
         if !on { persist(); handoff.leave() }
         if on {
             if let origin = handoff.resume() {
@@ -365,6 +389,7 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
     /// 仅在前台没有付款提醒时提示导出中断，不保存文件内容和账号，也不重发导出请求。
     private func interruptedExport() {
         guard prefs.bool(forKey:"exportUnfinished"), presentedViewController == nil else { return }
+        Transfer.log("上次导出未确认完成")
         let alert = UIAlertController(title:"上次导出未确认完成",message:"请先检查“文件”中的保存位置；若文件不存在，请在原页面重新导出。",preferredStyle:.alert)
         alert.addAction(UIAlertAction(title:"知道了",style:.default){ _ in self.prefs.removeObject(forKey:"exportUnfinished") })
         present(alert,animated:true)
@@ -427,6 +452,9 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
         edgeColors[key] = nil
         restorePosition.remove(key)
         drafts.clear(key)
+        sessions.clear(key)
+        portraits[key] = nil
+        seeded.remove(key)
         rebuilt.remove(key)
         failures.remove(key)
         select(tabs.selected)
@@ -507,15 +535,31 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
             control.heightAnchor.constraint(greaterThanOrEqualToConstant:48).isActive = true
             return control
         }
-        for (i,item) in tabs.items.enumerated() {
+        for i in tabs.display {
+            let item = tabs.items[i]
             let row = UIStackView()
             row.spacing = 6
             let pick = button("\(i+1) · " + tabName(i),i == tabs.selected) { [weak self] in
                 if let self, let n = self.tabs.items.firstIndex(where:{$0.id == item.id}) { self.select(n) }
             }
             pick.contentHorizontalAlignment = .leading
+            pick.configuration?.title = (item.pinned == true ? "置顶 · " : "") + tabName(i) + (item.expired == true ? " · 已失效" : "")
+            pick.configuration?.subtitle = [item.remark, item.pageName ?? item.url.path].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator:" · ")
+            pick.configuration?.image = portraits[item.id] ?? UIImage(systemName:"person.crop.circle")
+            pick.configuration?.imagePadding = 6
+            inspect(item.id) { [weak self,weak pick] _ in
+                guard let self, let n = self.tabs.items.firstIndex(where:{$0.id == item.id}) else { return }
+                let updated = self.tabs.items[n]
+                pick?.configuration?.title = (updated.pinned == true ? "置顶 · " : "") + self.tabName(n) + (updated.expired == true ? " · 已失效" : "")
+                pick?.configuration?.subtitle = [updated.remark,updated.pageName ?? updated.url.path].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator:" · ")
+                pick?.configuration?.image = self.portraits[item.id] ?? UIImage(systemName:"person.crop.circle")
+            }
             row.addArrangedSubview(pick)
             if i > 0 {
+                let edit = button("⋯") { [weak self] in self?.edit(item.id) }
+                edit.accessibilityLabel = "编辑标签"
+                edit.widthAnchor.constraint(equalToConstant:48).isActive = true
+                row.addArrangedSubview(edit)
                 let remove = button("×") { [weak self] in
                     if let self, let n = self.tabs.items.firstIndex(where:{$0.id == item.id}) { self.close(n) }
                 }
@@ -538,6 +582,8 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
             actions.addArrangedSubview(create)
         }
         list.addArrangedSubview(actions)
+        list.addArrangedSubview(button("关闭其他 · 保留当前和置顶") { [weak self] in self?.checkTabs(reclaim:false) })
+        list.addArrangedSubview(button("ACE 设置") { [weak self] in self?.settingsCenter() })
         list.addArrangedSubview(button("更多操作 · 返回、隐藏与设置") { [weak self] in self?.moreActions() })
         list.addArrangedSubview(button("完成") {})
         panel.sheetPresentationController?.prefersGrabberVisible = true
@@ -643,5 +689,260 @@ extension UIColor {
         var white: CGFloat = 0
         getWhite(&white,alpha:nil)
         return white < 0.55
+    }
+}
+
+/// 会话不写入偏好，不参与设备备份；清空或校验失败时丢弃旧身份。
+struct TabSessions {
+    private let root = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
+        .appendingPathComponent("ACE-Tab-Sessions-v1",isDirectory:true)
+
+    /// 每个站点只接收该站点使用的存储键，避免同一标签跨域跳转后串号。
+    private struct Record: Codable {
+        let host: String
+        let values: [String:String]
+    }
+
+    /// 只接受固定业务键，拒绝将任意网页值拼入脚本。
+    private func filtered(_ data: Data, host: String) -> [String:String]? {
+        guard data.count <= 98304, let input = try? JSONDecoder().decode([String:String].self,from:data) else { return nil }
+        guard Site.hosts.contains(host) else { return nil }
+        let allowed = host == Site.home.host ? ["token","userInfo","sjz-mail-tab-session"]
+            : [host == Site.mail.host ? "sjz-mail-tab-session" : "t-family-mail-tab-session"]
+        var values = input.filter { allowed.contains($0.key) && !$0.value.isEmpty && $0.value.utf8.count <= 32768 }
+        if values["token"] == nil { values["userInfo"] = nil }
+        guard !values.isEmpty else { return nil }
+        return values
+    }
+
+    /// 仅恢复同一 UUID 的七日内快照，最终以服务器会话结果为准。
+    func read(_ id: UUID, host: String? = Site.home.host) -> Data? {
+        let file = root.appendingPathComponent(id.uuidString)
+        guard let date = try? file.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate,
+              (0..<604800).contains(Date().timeIntervalSince(date)),
+              let data = try? Data(contentsOf:file) else { return nil }
+        guard let record = try? JSONDecoder().decode(Record.self,from:data), record.host == host,
+              let bytes = try? JSONEncoder().encode(record.values),
+              let values = filtered(bytes,host:record.host) else { return nil }
+        return try? JSONEncoder().encode(values)
+    }
+
+    /// 写入时先设置目录保护；写失败不能继续使用旧身份。
+    func save(_ id: UUID, _ json: String, host: String = Site.home.host!) {
+        guard let values = filtered(Data(json.utf8),host:host),
+              let data = try? JSONEncoder().encode(Record(host:host,values:values)) else { clear(id); return }
+        do {
+            var dir = root
+            try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+            var metadata = URLResourceValues()
+            metadata.isExcludedFromBackup = true
+            try dir.setResourceValues(metadata)
+            try data.write(to:dir.appendingPathComponent(id.uuidString),options:[.atomic,.completeFileProtection])
+        } catch { clear(id) }
+    }
+
+    /// 登出或关闭仅移除本标签。
+    func clear(_ id: UUID) { try? FileManager.default.removeItem(at:root.appendingPathComponent(id.uuidString)) }
+
+    /// 清理异常退出后遗留的孤立文件。
+    func prune(_ keep: Set<UUID>) {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath:root.path)) ?? [] {
+            if let id = UUID(uuidString:name), !keep.contains(id) { clear(id) }
+        }
+    }
+}
+
+extension Shell {
+    /// 邮箱没有业务桥，只有主页面离开时由原生主动读取同站点的邮箱会话键。
+    func captureMailbox(_ web: WKWebView) {
+        guard let id = tab(web), let url = web.url, Site.allowed(url), !web.isLoading,
+              let host = url.host, host != Site.home.host, ["/inbox","/login"].contains(url.path) else { return }
+        let field = host == Site.mail.host ? "sjz-mail-tab-session" : "t-family-mail-tab-session"
+        let query = "if(location.hostname!==host)return null;return JSON.stringify({[field]:sessionStorage.getItem(field)||''})"
+        web.callAsyncJavaScript(query,arguments:["host":host,"field":field],in:nil,in:.page) { [weak self, weak web] result in
+            guard let self, let web, self.pages[id] === web, web.url == url, !web.isLoading,
+                  case .success(let raw) = result, let value = raw as? String else { return }
+            self.sessions.save(id,value,host:host)
+        }
+    }
+
+    /// 首屏完成后每次只启动一个最近访问的页面；未用过的标签仍按需加载。
+    func scheduleWarm() {
+        warming?.cancel()
+        guard active, warmBudget > 0, !prefs.bool(forKey:"lazy"), handoff.origin == nil,
+              !waitingForPaint.contains(focused), !failures.contains(focused),
+              !pages.values.contains(where:{$0.isLoading}) else { return }
+        let task = DispatchWorkItem { [weak self] in
+            guard let self, self.active, self.warmBudget > 0, self.handoff.origin == nil,
+                  !self.prefs.bool(forKey:"lazy"), !self.waitingForPaint.contains(self.focused),
+                  !self.pages.values.contains(where:{$0.isLoading}),
+                  let item = self.tabs.items.filter({ self.pages[$0.id] == nil && $0.recent != nil
+                      && $0.id != self.focused && Site.bridge($0.url) && $0.expired != true
+                      && !$0.url.path.hasPrefix("/web/bubble/chat/") })
+                    .max(by:{ ($0.recent ?? .distantPast) < ($1.recent ?? .distantPast) }) else { return }
+            self.warmBudget -= 1
+            let page = self.makePage(nil,restoring:item)
+            self.pages[item.id] = page
+            page.frame = self.content.bounds
+            page.autoresizingMask = [.flexibleWidth,.flexibleHeight]
+            page.isHidden = true
+            self.content.addSubview(page)
+            if item.offset != nil { self.restorePosition.insert(item.id) }
+            page.load(URLRequest(url:item.url,timeoutInterval:30))
+        }
+        warming = task
+        DispatchQueue.main.asyncAfter(deadline:.now()+1.5,execute:task)
+    }
+
+    /// 不使用缓存状态做关闭判断；只接受原页面的本次报告。
+    private func inspect(_ id: UUID, _ done: @escaping (String) -> Void) {
+        guard let web = pages[id], let doc = docs[id], let url = web.url, Site.bridge(url),
+              !web.isLoading, !failures.contains(id) else { done("unknown"); return }
+        web.evaluateJavaScript("window.__aceReport?.()") { [weak self, weak web] value,_ in
+            guard let self, let web, self.pages[id] === web, self.docs[id] == doc, web.url == url,
+                  !web.isLoading, let i = self.tabs.items.firstIndex(where:{$0.id == id}),
+                  let report = value as? [String:Any], report["version"] as? Int == 1,
+                  let expired = report["expired"] as? Bool, let page = report["page"] as? String,
+                  let state = report["state"] as? String else { done("unknown"); return }
+            self.tabs.items[i].expired = expired
+            self.tabs.items[i].pageName = String(page.prefix(24))
+            if expired { self.portraits[id] = nil }
+            else if let encoded = report["avatar"] as? String, encoded.utf8.count < 12000,
+                    let data = Data(base64Encoded:encoded), let image = UIImage(data:data,scale:1.5),
+                    image.size == CGSize(width:32,height:32) { self.portraits[id] = image }
+            done(state)
+        }
+    }
+
+    /// 内存回收只摘除可恢复的页面，不删除元数据、会话或草稿。
+    private func releaseReader(_ id: UUID) {
+        guard let page = pages[id], let url = page.url, url == Site.bookmark(url,fixed:false),
+              !waitingForPaint.contains(id), sessions.read(id) != nil || Site.groupPage(url) else { return }
+        persist()
+        pages[id] = nil
+        docs[id] = nil
+        navigationByTab[id] = nil
+        page.navigationDelegate = nil
+        page.uiDelegate = nil
+        page.stopLoading()
+        page.removeFromSuperview()
+    }
+
+    /// 固定页、置顶和当前页不参与；每个候选只结算一次，超时后不补关。
+    private func checkTabs(reclaim: Bool) {
+        guard !checking else { return }
+        checking = true
+        let candidates = tabs.items.dropFirst().filter { $0.id != focused && $0.pinned != true }
+        var pending = Set(candidates.map(\.id))
+        var kept = [String:Int]()
+        var closed = 0, finished = false
+        /// 汇总所有跳过原因，避免单页弹窗。
+        func finish() {
+            guard !finished else { return }
+            finished = true
+            checking = false
+            if !pending.isEmpty { kept["状态未知",default:0] += pending.count }
+            pending.removeAll()
+            persist()
+            if reclaim { return }
+            let why = kept.keys.sorted().map { "\((kept[$0] ?? 0)) 个\($0)" }.joined(separator:"，")
+            note("已关闭 \(closed) 个标签，另保留 \(candidates.count-closed) 个" + (why.isEmpty ? "" : "：" + why))
+        }
+        if pending.isEmpty { finish(); return }
+        DispatchQueue.main.asyncAfter(deadline:.now()+1.2) { finish() }
+        for candidate in candidates {
+            let id = candidate.id
+            inspect(id) { [weak self] state in
+                guard let self, pending.remove(id) != nil else { return }
+                if state == "read", self.active, id != self.focused, self.handoff.origin == nil,
+                   self.presentedViewController == nil, !self.transfer.busy,
+                   let i = self.tabs.items.firstIndex(where:{$0.id == id}), self.tabs.items[i].pinned != true,
+                   self.tabs.items[i].recent == candidate.recent {
+                    if reclaim { self.releaseReader(id) }
+                    else { self.close(i); closed += 1 }
+                } else {
+                    let reason = ["dirty":"有未保存的内容","upload":"正在上传","save":"正在保存"][state] ?? "状态未知"
+                    kept[reason,default:0] += 1
+                }
+                if pending.isEmpty { finish() }
+            }
+        }
+    }
+
+    /// 备注和排序只修改稳定 ID 对应的元数据。
+    private func edit(_ id: UUID) {
+        guard let index = tabs.items.firstIndex(where:{$0.id == id}), index > 0 else { return }
+        let sheet = UIAlertController(title:tabName(index),message:nil,preferredStyle:.alert)
+        sheet.addTextField { field in field.placeholder = "备注（最多 24 字）"; field.text = self.tabs.items[index].remark }
+        for (n,title) in ["保存备注",tabs.items[index].pinned == true ? "取消置顶" : "置顶","上移","下移"].enumerated() {
+            sheet.addAction(UIAlertAction(title:title,style:.default) { [weak sheet] _ in
+                guard let i = self.tabs.items.firstIndex(where:{$0.id == id}) else { return }
+                if n == 0 { self.tabs.items[i].remark = String((sheet?.textFields?.first?.text ?? "").prefix(24)) }
+                else if n == 1 { self.tabs.items[i].pinned = self.tabs.items[i].pinned != true }
+                else { self.tabs.move(i,by:n == 2 ? -1 : 1) }
+                self.persist()
+            })
+        }
+        sheet.addAction(UIAlertAction(title:"取消",style:.cancel))
+        present(sheet,animated:true)
+    }
+
+    /// 双端采用相同的标准和小号半透明选项。
+    private func styleBall() {
+        let compact = prefs.bool(forKey:"compact")
+        bubble.alpha = compact ? 0.72 : 1
+        bubble.transform = compact ? CGAffineTransform(scaleX:0.84,y:0.84) : .identity
+    }
+
+    /// 设置中心与普通网页设置独立；只操作本应用的资源缓存。
+    private func settingsCenter() {
+        let sheet = UIAlertController(title:"ACE 设置 · " + version,message:nil,preferredStyle:.actionSheet)
+        let choices = [("lazy","启动与标签","按需加载","预热最近两页"),("compact","悬浮球","小号半透明","标准"),
+                       ("retain","低内存","保留全部","释放空闲只读页")]
+        for (key,title,on,off) in choices {
+            sheet.addAction(UIAlertAction(title:title + " · " + (prefs.bool(forKey:key) ? on : off),style:.default) { _ in
+                self.prefs.set(!self.prefs.bool(forKey:key),forKey:key)
+                self.styleBall()
+                self.scheduleWarm()
+            })
+        }
+        sheet.addAction(UIAlertAction(title:"资源缓存",style:.default) { _ in self.cachePanel() })
+        sheet.addAction(UIAlertAction(title:"下载与导出记录",style:.default) { _ in
+            let log = self.prefs.stringArray(forKey:"transferLog") ?? []
+            let box = UIAlertController(title:"下载与导出记录",message:log.isEmpty ? "暂无记录" : log.joined(separator:"\n"),preferredStyle:.alert)
+            box.addAction(UIAlertAction(title:"清空记录",style:.destructive) { _ in self.prefs.removeObject(forKey:"transferLog") })
+            box.addAction(UIAlertAction(title:"完成",style:.cancel))
+            self.present(box,animated:true)
+        })
+        sheet.addAction(UIAlertAction(title:"检查更新",style:.default) { _ in self.checkUpdate(nil) })
+        sheet.addAction(UIAlertAction(title:"运行诊断",style:.default) { _ in
+            self.note("已加载 \(self.pages.count) / \(self.tabs.items.count) · 页面异常 \(self.failures.count)")
+        })
+        sheet.addAction(UIAlertAction(title:"完成",style:.cancel))
+        sheet.popoverPresentationController?.sourceView = bubble
+        present(sheet,animated:true)
+    }
+
+    /// WebKit 不提供缓存字节数，按站点计数并单列系统网络缓存。
+    private func cachePanel() {
+        Task {
+            let store = WKWebsiteDataStore.default()
+            let types: Set<String> = [WKWebsiteDataTypeDiskCache,WKWebsiteDataTypeMemoryCache]
+            let sites = await store.dataRecords(ofTypes:types)
+            let cache = URLCache.shared
+            guard active, presentedViewController == nil else { return }
+            let size = (cache.currentMemoryUsage + cache.currentDiskUsage)/1024
+            let box = UIAlertController(title:"资源缓存",message:"网页缓存 \(sites.count) 个站点 · 网络缓存 \(size) KiB\n保留账号和下载",preferredStyle:.alert)
+            box.addAction(UIAlertAction(title:"清理",style:.destructive) { _ in
+                guard self.handoff.origin == nil, !self.transfer.busy else { self.note("操作进行中，请稍后再试"); return }
+                Task {
+                    await store.removeData(ofTypes:types,modifiedSince:.distantPast)
+                    cache.removeAllCachedResponses()
+                    self.note("已清理资源缓存")
+                }
+            })
+            box.addAction(UIAlertAction(title:"取消",style:.cancel))
+            present(box,animated:true)
+        }
     }
 }

@@ -136,6 +136,39 @@
     })
     Object.defineProperty(window,'localStorage',{value:isolated,configurable:true})
   }
+  // 原生完成文档握手后才观察三个白名单键。注销立即同步，不保存票据或请求体。
+  let watching = false, lastSnapshot
+  function snapshot() {
+    if (location.pathname === '/web/session-launch') { lastSnapshot = undefined; return }
+    const data = {}
+    for (const key of ['token','userInfo','sjz-mail-tab-session']) {
+      const value = sessionStorage.getItem(key)
+      if (value && value.length <= 32768) data[key] = value
+    }
+    if (!data.token) delete data.userInfo
+    const json = JSON.stringify(data)
+    if (json !== lastSnapshot) {
+      lastSnapshot = json
+      send('session','',json)
+    }
+  }
+  /** 主文档切换时重发一次，避免首次提交之前的回执被丢弃。 */
+  function watchSession() {
+    if (!watching && typeof Storage !== 'undefined') {
+      watching = true
+      for (const method of ['setItem','removeItem','clear']) {
+        const original = Storage.prototype[method]
+        Storage.prototype[method] = function (...args) {
+          const result = original.apply(this,args)
+          if (this === sessionStorage) snapshot()
+          return result
+        }
+      }
+    }
+    lastSnapshot = undefined
+    snapshot()
+  }
+  window.addEventListener('ace:route-settled', () => { if (watching) snapshot() })
   // 长按底栏“我的”或按外接键盘的 Ctrl 恢复悬浮按钮，不拦截普通点按和滚动。
   let hold, suppressClick = 0
   const mine = 'a[href="/web/mine"]'
@@ -205,6 +238,8 @@
   window.addEventListener('resize',sampleEdges)
   // 勿伪造 NativePay：否则现有页面会关闭微信入口并选择 Android SDK。
   window.NativeShellUi = {
+    // 只声明实际安装的工作台协议，旧网页仍可使用独立桥。
+    getAceCapabilities() { return '1,state,draft,workspace,cache' },
     requestAppSettings(id) { send('settings',id) },
     openNotificationSettings() { send('notification') },
     updateTabAccountLabel(name) { send('label','',String(name).slice(0,30)) },
@@ -244,6 +279,7 @@
   // 活动标记先于事件生效；重复前台通知不会重复触发查单。
   window.aceReceive = (key, event, value) => {
     if (key !== doc) return
+    if (event === 'snapshot') { watchSession(); return }
     if (event === 'position') { position=value; applyPosition(); return }
     if (event === 'activity') {
       if (window.__tfamilyPageActive !== value.active) {

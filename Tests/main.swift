@@ -68,6 +68,19 @@ check(tabs.selected == 0 && tabs.items.count == 1)
 check(!tabs.close(0))
 for _ in 1...7 { check(tabs.append(Site.family)) }
 check(!tabs.append(Site.mail))
+// 显示顺序与创建顺序分离，重启后关闭子页面仍返回原父页面。
+let savedChat = link("https://tfamily.sdfj.org/web/bubble/chat/9?chatId=room&subjectId=12&meUserId=8")
+check(Site.bookmark(link(savedChat.absoluteString+"&name=private&ticket=discard"),fixed:false) == savedChat)
+check(Site.bookmark(link(savedChat.absoluteString+"&chatId=other"),fixed:false) == Site.family)
+var reordered = tabs
+let openerID = reordered.items[6].id
+reordered.items[2].pinned = true
+reordered.items[2].remark = "常用"
+reordered.move(7,by:-1)
+reordered = Tabs.restore(try JSONEncoder().encode(reordered))
+check(reordered.display[1] == 2 && reordered.display[6] == 7)
+check(reordered.items[2].remark == "常用")
+check(reordered.close(7) && reordered.items[reordered.selected].id == openerID)
 let last = tabs.items.last!.id
 check(tabs.close(2) && tabs.items[tabs.selected].id == last)
 check(tabs.close(tabs.selected) && tabs.selected == 5)

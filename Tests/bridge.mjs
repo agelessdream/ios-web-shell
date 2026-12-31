@@ -289,3 +289,20 @@ test('关闭恢复标签只交给当前活动文档',()=>{
   f.window.close()
   assert.equal(f.messages.filter(m=>m.action==='close').length,1)
 })
+
+// 握手仅同步原标签的白名单键；旧文档、无令牌的资料和票据都不可恢复。
+test('ACE 工作台能力及会话隔离',()=>{
+  const a=fixture('/web/home'), b=fixture('/web/home')
+  assert.equal(a.window.NativeShellUi.getAceCapabilities(),'1,state,draft,workspace,cache')
+  a.storage.set('token','fixture-a')
+  a.storage.set('ticket','once')
+  a.window.aceReceive(b.doc,'snapshot',{})
+  assert.equal(a.messages.some(m=>m.action==='session'),false)
+  a.window.aceReceive(a.doc,'snapshot',{})
+  assert.deepEqual(JSON.parse(a.messages.at(-1).value),{token:'fixture-a'})
+  a.storage.delete('token')
+  a.storage.set('userInfo','stale')
+  a.window.aceReceive(a.doc,'snapshot',{})
+  assert.deepEqual(JSON.parse(a.messages.at(-1).value),{})
+  assert.equal(b.messages.some(m=>m.action==='session'),false)
+})
