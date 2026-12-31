@@ -15,7 +15,7 @@ permissions:
   contents: read
 jobs:
   ios:
-    if: github.repository == 'agelessdream/ios-web-shell' && github.ref == 'refs/heads/main'
+    if: github.repository == 'agelessdream/ios-web-shell' && github.ref == 'refs/heads/qa/wx-air-release-1231'
     runs-on: ${{ inputs.mode == 'fast' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 30
     steps:

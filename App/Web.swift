@@ -236,7 +236,7 @@ extension Shell: WKNavigationDelegate, WKUIDelegate {
     /// 微信维持原有交接，只触发一次；未安装或系统拒绝时回到原页复核。
     func launch(_ url: URL, _ source: Origin) {
         guard url.scheme == "weixin", handoff.begin(source) else { return }
-        guard UIApplication.shared.canOpenURL(url) else { rejected(source); return }
+        // 宿主查询可能误报；只对已通过来源和参数校验的链接发起一次系统打开。
         prefs.set(true,forKey:"unverified")
         UIApplication.shared.open(url,options:[:]) { [weak self] opened in
             guard let self, self.handoff.origin == source else { return }
