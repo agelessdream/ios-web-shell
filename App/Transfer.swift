@@ -15,6 +15,17 @@ final class PublicRequest: NSObject, URLSessionTaskDelegate {
 
     /// 只允许指定 MIME，按实际收到的字节数设限。
     static func read(_ url: URL, limit: Int, types: Set<String>) async throws -> Data {
+        // 本机独立 QA 包使用随包的固定测试影片；普通构建不包含开关或样片。
+        if url.absoluteString == "https://cos.tfent.cn/qa-offline-sample.mp4",
+           types.contains("video/mp4"),
+           Bundle.main.object(forInfoDictionaryKey: "ACEOfflineMovieTest") as? Bool == true {
+            guard let fixture = Bundle.main.url(forResource: "qa-offline-sample", withExtension: "mp4") else {
+                throw URLError(.fileDoesNotExist)
+            }
+            let movie = try Data(contentsOf: fixture, options: .mappedIfSafe)
+            guard !movie.isEmpty, movie.count <= limit else { throw URLError(.badServerResponse) }
+            return movie
+        }
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
